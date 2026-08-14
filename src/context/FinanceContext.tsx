@@ -157,17 +157,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     fetch('/api/state', { headers: getHeaders() })
-      .then(res => res.json())
+      .then(res => {
+        if (!res.ok) throw new Error('API offline');
+        return res.json();
+      })
       .then(data => {
-        if (data) {
-          setSales(data.sales || []);
+        if (data && Array.isArray(data.sales)) {
+          setSales(data.sales);
           setExpenses(data.expenses || []);
           setBudgets(data.budgets || DEFAULT_BUDGETS);
           if (data.goal) setGoal(data.goal);
         }
       })
       .catch(() => {
-        // use local state
+        // Safely use local state on static/Vercel host
       });
   }, [user, getHeaders]);
 
