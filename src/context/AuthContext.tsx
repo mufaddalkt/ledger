@@ -14,14 +14,24 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// LocalStorage user store helper for 100% resilient deployment anywhere (Vercel/Static/Server)
 interface StoredUser extends User {
-  password?: string;
+  passwordHash?: string;
+}
+
+// Simple deterministic hash for password check
+function hashPassword(pwd: string): string {
+  let hash = 0;
+  for (let i = 0; i < pwd.length; i++) {
+    const char = pwd.charCodeAt(i);
+    hash = ((hash << 5) - hash) + char;
+    hash |= 0;
+  }
+  return 'h_' + Math.abs(hash).toString(36) + '_' + pwd.length;
 }
 
 function getLocalUsers(): Record<string, StoredUser> {
   try {
-    const raw = localStorage.getItem('ledger_registered_users');
+    const raw = localStorage.getItem('ledger_auth_registry_v2');
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -30,7 +40,7 @@ function getLocalUsers(): Record<string, StoredUser> {
 
 function saveLocalUsers(users: Record<string, StoredUser>) {
   try {
-    localStorage.setItem('ledger_registered_users', JSON.stringify(users));
+    localStorage.setItem('ledger_auth_registry_v2', JSON.stringify(users));
   } catch {
     // ignore
   }
@@ -38,7 +48,7 @@ function saveLocalUsers(users: Record<string, StoredUser>) {
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
-    const saved = localStorage.getItem('ledger_auth_user');
+    const saved = localStorage.getItem('ledger_active_session');
     if (saved) {
       try {
         return JSON.parse(saved);
@@ -53,9 +63,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     if (user) {
-      localStorage.setItem('ledger_auth_user', JSON.stringify(user));
+      localStorage.setItem('ledger_active_session', JSON.stringify(user));
     } else {
-      localStorage.removeItem('ledger_auth_user');
+      localStorage.removeItem('ledger_active_session');
     }
   }, [user]);
 
@@ -63,13 +73,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     soundEffects.click();
     const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password || '';
+
+    if (!cleanEmail || !cleanPassword) {
+      setIsLoading(false);
+      return { success: false, message: 'Please enter both your email address and password.' };
+    }
 
     // 1. Try server API
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: cleanEmail, password: password || '' })
+        body: JSON.stringify({ email: cleanEmail, password: cleanPassword })
       });
 
       if (res.ok) {
@@ -79,42 +95,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           soundEffects.saleRecord();
           setIsLoading(false);
           return { success: true };
+        } else if (data.message) {
+          setIsLoading(false);
+          return { success: false, message: data.message };
         }
       }
     } catch {
-      // Server unreachable, seamlessly fall back to local client auth
+      // Server offline/serverless cold start -> check local registered registry
     }
 
-    // 2. Client-side authentication fallback (ensures Vercel/Static always works seamlessly)
+    // 2. Strict local verification
     const localUsers = getLocalUsers();
     const existing = Object.values(localUsers).find(u => u.email.toLowerCase() === cleanEmail);
 
-    if (existing) {
-      if (password && existing.password && existing.password !== password) {
-        setIsLoading(false);
-        return { success: false, message: 'Invalid password. Please check your credentials.' };
-      }
-      const { password: _, ...safeUser } = existing;
-      setUser(safeUser);
-      soundEffects.saleRecord();
+    if (!existing) {
       setIsLoading(false);
-      return { success: true };
+      return { 
+        success: false, 
+        message: 'No account found with this email. Please click "Create Account" above to register.' 
+      };
     }
 
-    // Auto-allow first-time sign in if user doesn't exist yet on client
-    const fallbackUser: User = {
-      id: 'usr-' + Date.now(),
-      name: cleanEmail.split('@')[0].replace(/[._]/g, ' ').toUpperCase(),
-      email: cleanEmail,
-      role: 'Founder & Owner',
-      company: 'My Venture',
-      avatar: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(cleanEmail)}`,
-    };
+    const expectedHash = hashPassword(cleanPassword);
+    if (existing.passwordHash && existing.passwordHash !== expectedHash) {
+      setIsLoading(false);
+      return { 
+        success: false, 
+        message: 'Incorrect password. Please verify your credentials and try again.' 
+      };
+    }
 
-    localUsers[fallbackUser.id] = { ...fallbackUser, password: password || '' };
-    saveLocalUsers(localUsers);
-
-    setUser(fallbackUser);
+    const { passwordHash: _, ...safeUser } = existing;
+    setUser(safeUser);
     soundEffects.saleRecord();
     setIsLoading(false);
     return { success: true };
@@ -125,8 +137,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     soundEffects.click();
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
+    const cleanPassword = password || '';
 
-    // 1. Try server API
+    if (!cleanName || !cleanEmail || !cleanPassword) {
+      setIsLoading(false);
+      return { success: false, message: 'Name, email, and password are all required.' };
+    }
+
+    if (cleanPassword.length < 4) {
+      setIsLoading(false);
+      return { success: false, message: 'Password must be at least 4 characters.' };
+    }
+
+    // 1. Check local registry first to prevent duplicate accounts
+    const localUsers = getLocalUsers();
+    const alreadyExists = Object.values(localUsers).find(u => u.email.toLowerCase() === cleanEmail);
+    if (alreadyExists) {
+      setIsLoading(false);
+      return { 
+        success: false, 
+        message: 'An account with this email already exists. Please switch to "Sign In".' 
+      };
+    }
+
+    // 2. Try server API
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
@@ -134,7 +168,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         body: JSON.stringify({
           name: cleanName,
           email: cleanEmail,
-          password: password || '',
+          password: cleanPassword,
           company: company?.trim()
         })
       });
@@ -142,7 +176,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.user) {
-          // Clear any local records for a completely clean start at 0
+          // Initialize fresh data namespace
+          localUsers[data.user.id] = { ...data.user, passwordHash: hashPassword(cleanPassword) };
+          saveLocalUsers(localUsers);
+
           localStorage.removeItem(`ledger_sales_${data.user.id}`);
           localStorage.removeItem(`ledger_expenses_${data.user.id}`);
           localStorage.removeItem(`ledger_budgets_${data.user.id}`);
@@ -152,35 +189,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           soundEffects.celebration();
           setIsLoading(false);
           return { success: true };
+        } else if (data.message) {
+          setIsLoading(false);
+          return { success: false, message: data.message };
         }
       }
     } catch {
-      // Server unreachable, seamlessly fall back to local client auth
+      // server offline
     }
 
-    // 2. Client-side signup fallback
-    const localUsers = getLocalUsers();
-    const alreadyExists = Object.values(localUsers).find(u => u.email.toLowerCase() === cleanEmail);
-
-    if (alreadyExists) {
-      setIsLoading(false);
-      return { success: false, message: 'An account with this email already exists. Please Sign In.' };
-    }
-
+    // 3. Client Registration
     const newUserId = 'usr-' + Date.now();
     const newUser: User = {
       id: newUserId,
       name: cleanName,
       email: cleanEmail,
       role: 'Founder & Owner',
-      company: company?.trim() || 'My Company',
+      company: company?.trim() || 'My Venture',
       avatar: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(cleanName)}`,
     };
 
-    localUsers[newUserId] = { ...newUser, password: password || '' };
+    localUsers[newUserId] = { ...newUser, passwordHash: hashPassword(cleanPassword) };
     saveLocalUsers(localUsers);
 
-    // Initialize fresh empty records for new user
+    // Completely fresh start at 0
     localStorage.removeItem(`ledger_sales_${newUserId}`);
     localStorage.removeItem(`ledger_expenses_${newUserId}`);
     localStorage.removeItem(`ledger_budgets_${newUserId}`);
@@ -195,7 +227,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = () => {
     soundEffects.pop();
     setUser(null);
-    localStorage.removeItem('ledger_auth_user');
+    localStorage.removeItem('ledger_active_session');
   };
 
   const updateProfile = (data: Partial<User>) => {
@@ -203,7 +235,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const updated = { ...user, ...data };
     setUser(updated);
 
-    // Also update in local users store
     const localUsers = getLocalUsers();
     if (localUsers[user.id]) {
       localUsers[user.id] = { ...localUsers[user.id], ...data };

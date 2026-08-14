@@ -1,19 +1,30 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowRight, ShieldCheck, Mail, Lock, User, Building, Sparkles } from 'lucide-react';
+import { ArrowRight, ShieldCheck, Mail, Lock, User, Building, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { soundEffects } from '../utils/audio';
 
 export const AuthPage: React.FC = () => {
   const { login, signup, isLoading } = useAuth();
-  const [isLoginMode, setIsLoginMode] = useState(false); // Default to Create Account for new visitors
+  const [isLoginMode, setIsLoginMode] = useState(false); // Default to Create Account
 
-  // Clean empty inputs
+  // Explicit empty inputs
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [name, setName] = useState('');
   const [company, setCompany] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const handleTabSwitch = (loginMode: boolean) => {
+    soundEffects.pop();
+    setIsLoginMode(loginMode);
+    setName('');
+    setEmail('');
+    setPassword('');
+    setCompany('');
+    setErrorMsg('');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -21,21 +32,29 @@ export const AuthPage: React.FC = () => {
 
     if (isLoginMode) {
       if (!email.trim() || !password) {
-        setErrorMsg('Please enter both email and password');
+        setErrorMsg('Please enter both email and password.');
         return;
       }
       const res = await login(email, password);
       if (!res.success) {
-        setErrorMsg(res.message || 'Invalid login credentials. Please try again.');
+        setErrorMsg(res.message || 'Invalid email or password.');
       }
     } else {
-      if (!name.trim() || !email.trim() || !password) {
-        setErrorMsg('Please fill in your name, email, and password');
+      if (!name.trim()) {
+        setErrorMsg('Please enter your full name.');
+        return;
+      }
+      if (!email.trim()) {
+        setErrorMsg('Please enter your email address.');
+        return;
+      }
+      if (!password || password.length < 4) {
+        setErrorMsg('Password must be at least 4 characters long.');
         return;
       }
       const res = await signup(name, email, password, company);
       if (!res.success) {
-        setErrorMsg(res.message || 'Could not create account. Email may already be registered.');
+        setErrorMsg(res.message || 'Could not create account.');
       }
     }
   };
@@ -72,11 +91,7 @@ export const AuthPage: React.FC = () => {
         <div className="grid grid-cols-2 p-1 rounded-xl bg-surface-subtle border border-surface-border mb-6">
           <button
             type="button"
-            onClick={() => {
-              soundEffects.pop();
-              setIsLoginMode(false);
-              setErrorMsg('');
-            }}
+            onClick={() => handleTabSwitch(false)}
             className={`py-2 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer ${
               !isLoginMode ? 'bg-lime text-black shadow-lime-glow' : 'text-neutral-400 hover:text-white'
             }`}
@@ -85,11 +100,7 @@ export const AuthPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => {
-              soundEffects.pop();
-              setIsLoginMode(true);
-              setErrorMsg('');
-            }}
+            onClick={() => handleTabSwitch(true)}
             className={`py-2 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer ${
               isLoginMode ? 'bg-lime text-black shadow-lime-glow' : 'text-neutral-400 hover:text-white'
             }`}
@@ -109,8 +120,8 @@ export const AuthPage: React.FC = () => {
           </motion.div>
         )}
 
-        {/* Auth Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Auth Form with autofill prevention */}
+        <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
           {!isLoginMode && (
             <>
               <div>
@@ -122,6 +133,8 @@ export const AuthPage: React.FC = () => {
                   <input
                     type="text"
                     required
+                    name="ledger_auth_fullname"
+                    autoComplete="off"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Enter your name"
@@ -132,15 +145,17 @@ export const AuthPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-mono uppercase tracking-wider text-neutral-400 mb-1">
-                  Company / Venture Name
+                  Company / Business Name
                 </label>
                 <div className="relative">
                   <Building className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
+                    name="ledger_auth_company"
+                    autoComplete="off"
                     value={company}
                     onChange={(e) => setCompany(e.target.value)}
-                    placeholder="Company or Business Name"
+                    placeholder="e.g. Acme Corp (optional)"
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-surface-elevated border border-surface-border text-white text-xs focus:outline-none focus:border-lime"
                   />
                 </div>
@@ -157,9 +172,12 @@ export const AuthPage: React.FC = () => {
               <input
                 type="email"
                 required
+                name="ledger_auth_email_field"
+                autoComplete="off"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@company.com"
+                placeholder="yourname@domain.com"
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-surface-elevated border border-surface-border text-white text-xs focus:outline-none focus:border-lime"
               />
             </div>
@@ -172,13 +190,23 @@ export const AuthPage: React.FC = () => {
             <div className="relative">
               <Lock className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 required
+                name="ledger_auth_pwd_field"
+                autoComplete={isLoginMode ? 'current-password' : 'new-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••••••"
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-surface-elevated border border-surface-border text-white text-xs focus:outline-none focus:border-lime"
+                className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-surface-elevated border border-surface-border text-white text-xs focus:outline-none focus:border-lime"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white p-1"
+                tabIndex={-1}
+              >
+                {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
             </div>
           </div>
 
@@ -189,10 +217,10 @@ export const AuthPage: React.FC = () => {
               className="w-full py-3.5 rounded-xl bg-lime text-black font-display font-bold text-sm tracking-wide hover:bg-lime-hover shadow-lime-glow transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
               {isLoading ? (
-                <span>Authenticating...</span>
+                <span>Processing...</span>
               ) : (
                 <>
-                  <span>{isLoginMode ? 'Sign In to Ledger' : 'Create New Account & Start Fresh'}</span>
+                  <span>{isLoginMode ? 'Sign In to Workspace' : 'Create Account & Start Fresh'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
@@ -203,7 +231,7 @@ export const AuthPage: React.FC = () => {
         {/* Security watermark */}
         <div className="mt-6 flex items-center justify-center gap-1.5 text-[11px] font-mono text-neutral-500">
           <ShieldCheck className="w-3.5 h-3.5 text-lime" />
-          <span>Encrypted Session & Isolated Workspace Storage</span>
+          <span>Strict Account Isolation & Password Protection</span>
         </div>
       </motion.div>
     </div>
